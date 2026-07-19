@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>QuakeScope</AssemblyName>
+    <RootNamespace>QuakeScope</RootNamespace>
+    <Version>0.2.0</Version>
+    <Authors>QuakeScope contributors</Authors>
+    <Description>Wolfx API powered earthquake situation viewer for Windows.</Description>
+    <ApplicationIcon>Assets\app-icon.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\countries.geo.json" />
+    <Resource Include="Assets\ChinaPRC.json" />
+    <Resource Include="Assets\tjma2001.txt" />
+    <Resource Include="Assets\ttjb.txt" />
+    <Resource Include="Assets\app-icon.png" />
+  </ItemGroup>
+
+</Project>

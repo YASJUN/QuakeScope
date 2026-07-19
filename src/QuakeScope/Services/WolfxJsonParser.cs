@@ -1,0 +1,138 @@
+using System.Globalization;
+using System.Text.Json;
+using QuakeScope.Models;
+
+namespace QuakeScope.Services;
+
+internal static class WolfxJsonParser
+{
+    private static readonly string[] Formats =
+    [
+        "yyyy-MM-dd HH:mm:ss", "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm", "yyyy-MM-dd HH:mm"
+    ];
+
+    public static IReadOnlyList<Earthquake> ParseEarthquakeList(string source, string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var result = new List<Earthquake>();
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            if (!property.Name.StartsWith("No", StringComparison.OrdinalIgnoreCase) ||
+                property.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var item = property.Value;
+            result.Add(source == "JMA" ? ParseJmaHistory(item) : ParseCencHistory(item));
+        }
+
+        return result.OrderByDescending(item => item.OriginTime).ToList();
+    }
+
+    public static Earthquake ParseEarlyWarning(string source, string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var item = document.RootElement;
+        var isJma = source.Contains("JMA", StringComparison.OrdinalIgnoreCase);
+        return new Earthquake
+        {
+            EventId = Text(item, "EventID", "ID"),
+            Source = source,
+            Kind = EarthquakeKind.EarlyWarning,
+            OriginTime = ParseTime(Text(item, "OriginTime"), isJma ? 9 : 8),
+            ReportTime = ParseNullableTime(Text(item, "AnnouncedTime", "ReportTime"), isJma ? 9 : 8),
+            Location = Text(item, "Hypocenter", "HypoCenter", "location"),
+            Magnitude = Number(item, "Magnitude", "Magunitude"),
+            DepthKm = Number(item, "Depth"),
+            Latitude = Number(item, "Latitude"),
+            Longitude = Number(item, "Longitude"),
+            Intensity = Text(item, "MaxIntensity", "Intensity"),
+            Info = Text(item, "Title"),
+            ReportNumber = Integer(item, "Serial", "ReportNum"),
+            IsFinal = Boolean(item, "isFinal"),
+            IsCancelled = Boolean(item, "isCancel"),
+            IsWarning = isJma ? Boolean(item, "isWarn") : Number(item, "MaxIntensity") >= 5
+        };
+    }
+
+    private static Earthquake ParseJmaHistory(JsonElement item) => new()
+    {
+        EventId = Text(item, "EventID"),
+        Source = "JMA",
+        Kind = EarthquakeKind.History,
+        OriginTime = ParseTime(Text(item, "time_full", "time"), 9),
+        Location = Text(item, "location"),
+        Magnitude = Number(item, "magnitude"),
+        DepthKm = NumberFromText(item, "depth"),
+        Latitude = Number(item, "latitude"),
+        Longitude = Number(item, "longitude"),
+        Intensity = Text(item, "shindo"),
+        Info = Text(item, "info", "Title")
+    };
+
+    private static Earthquake ParseCencHistory(JsonElement item) => new()
+    {
+        EventId = Text(item, "EventID"),
+        Source = "CENC",
+        Kind = EarthquakeKind.History,
+        OriginTime = ParseTime(Text(item, "time"), 8),
+        ReportTime = ParseNullableTime(Text(item, "ReportTime"), 8),
+        Location = Text(item, "placeName", "location"),
+        Magnitude = Number(item, "magnitude"),
+        DepthKm = Number(item, "depth"),
+        Latitude = Number(item, "latitude"),
+        Longitude = Number(item, "longitude"),
+        Intensity = Text(item, "intensity"),
+        Info = Text(item, "type")
+    };
+
+    private static string Text(JsonElement item, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!item.TryGetProperty(name, out var value)) continue;
+            return value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.ToString();
+        }
+        return string.Empty;
+    }
+
+    private static double Number(JsonElement item, params string[] names)
+    {
+        var text = Text(item, names);
+        return double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value) ? value : 0;
+    }
+
+    private static double NumberFromText(JsonElement item, params string[] names)
+    {
+        var text = new string(Text(item, names).Where(character => char.IsDigit(character) || character is '.' or '-').ToArray());
+        return double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value) ? value : 0;
+    }
+
+    private static int? Integer(JsonElement item, params string[] names)
+    {
+        var text = Text(item, names);
+        return int.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value) ? value : null;
+    }
+
+    private static bool Boolean(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.String => bool.TryParse(value.GetString(), out var result) && result,
+            _ => false
+        };
+
+    private static DateTimeOffset ParseTime(string text, int utcOffsetHours)
+    {
+        if (DateTime.TryParseExact(text, Formats, CultureInfo.InvariantCulture,
+                DateTimeStyles.AllowWhiteSpaces, out var parsed))
+        {
+            return new DateTimeOffset(parsed, TimeSpan.FromHours(utcOffsetHours));
+        }
+        return DateTimeOffset.MinValue;
+    }
+
+    private static DateTimeOffset? ParseNullableTime(string text, int utcOffsetHours) =>
+        string.IsNullOrWhiteSpace(text) ? null : ParseTime(text, utcOffsetHours);
+}
