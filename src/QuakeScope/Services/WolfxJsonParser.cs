@@ -30,31 +30,50 @@ internal static class WolfxJsonParser
         return result.OrderByDescending(item => item.OriginTime).ToList();
     }
 
-    public static Earthquake ParseEarlyWarning(string source, string json)
+    public static Earthquake? TryParseEarlyWarning(string source, string json)
     {
-        using var document = JsonDocument.Parse(json);
-        var item = document.RootElement;
-        var isJma = source.Contains("JMA", StringComparison.OrdinalIgnoreCase);
-        return new Earthquake
+        try
         {
-            EventId = Text(item, "EventID", "ID"),
-            Source = source,
-            Kind = EarthquakeKind.EarlyWarning,
-            OriginTime = ParseTime(Text(item, "OriginTime"), isJma ? 9 : 8),
-            ReportTime = ParseNullableTime(Text(item, "AnnouncedTime", "ReportTime"), isJma ? 9 : 8),
-            Location = Text(item, "Hypocenter", "HypoCenter", "location"),
-            Magnitude = Number(item, "Magnitude", "Magunitude"),
-            DepthKm = Number(item, "Depth"),
-            Latitude = Number(item, "Latitude"),
-            Longitude = Number(item, "Longitude"),
-            Intensity = Text(item, "MaxIntensity", "Intensity"),
-            Info = Text(item, "Title"),
-            ReportNumber = Integer(item, "Serial", "ReportNum"),
-            IsFinal = Boolean(item, "isFinal"),
-            IsCancelled = Boolean(item, "isCancel"),
-            IsWarning = isJma ? Boolean(item, "isWarn") : Number(item, "MaxIntensity") >= 5
-        };
+            using var document = JsonDocument.Parse(json);
+            var item = document.RootElement;
+            if (item.ValueKind != JsonValueKind.Object) return null;
+            var isJma = source.Contains("JMA", StringComparison.OrdinalIgnoreCase);
+            var warning = new Earthquake
+            {
+                EventId = Text(item, "EventID", "ID"),
+                Source = source,
+                Kind = EarthquakeKind.EarlyWarning,
+                OriginTime = ParseTime(Text(item, "OriginTime"), isJma ? 9 : 8),
+                ReportTime = ParseNullableTime(Text(item, "AnnouncedTime", "ReportTime"), isJma ? 9 : 8),
+                Location = Text(item, "Hypocenter", "HypoCenter", "location"),
+                Magnitude = Number(item, "Magnitude", "Magunitude"),
+                DepthKm = Number(item, "Depth"),
+                Latitude = Number(item, "Latitude"),
+                Longitude = Number(item, "Longitude"),
+                Intensity = Text(item, "MaxIntensity", "Intensity"),
+                Info = Text(item, "Title"),
+                ReportNumber = Integer(item, "Serial", "ReportNum"),
+                IsFinal = Boolean(item, "isFinal"),
+                IsCancelled = Boolean(item, "isCancel"),
+                IsWarning = isJma ? Boolean(item, "isWarn") : Number(item, "MaxIntensity") >= 5
+            };
+
+            if (string.IsNullOrWhiteSpace(warning.EventId)) return null;
+            if (warning.IsCancelled) return warning;
+            return HasUsableEpicenter(warning) && warning.OriginTime != DateTimeOffset.MinValue
+                ? warning
+                : null;
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return null;
+        }
     }
+
+    internal static bool HasUsableEpicenter(Earthquake warning) =>
+        double.IsFinite(warning.Latitude) && double.IsFinite(warning.Longitude) &&
+        warning.Latitude is >= -90 and <= 90 && warning.Longitude is >= -180 and <= 180 &&
+        (Math.Abs(warning.Latitude) > 0.000001 || Math.Abs(warning.Longitude) > 0.000001);
 
     private static Earthquake ParseJmaHistory(JsonElement item) => new()
     {

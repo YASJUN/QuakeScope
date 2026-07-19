@@ -173,21 +173,25 @@ public partial class MainWindow : Window
         PruneExpiredWarnings();
     }
 
-    private void UpsertWarning(Earthquake warning)
+    private bool UpsertWarning(Earthquake warning)
     {
-        if (string.IsNullOrWhiteSpace(warning.EventId)) return;
+        if (string.IsNullOrWhiteSpace(warning.EventId) ||
+            !warning.IsCancelled && (!WolfxJsonParser.HasUsableEpicenter(warning) ||
+                                     warning.OriginTime == DateTimeOffset.MinValue))
+            return false;
         var key = WarningKey(warning);
         if (warning.IsCancelled)
         {
             _warningEvents.Remove(key);
-            return;
+            return true;
         }
 
         if (_warningEvents.TryGetValue(key, out var current) &&
             current.ReportNumber is { } currentNumber && warning.ReportNumber is { } newNumber &&
             currentNumber > newNumber)
-            return;
+            return false;
         _warningEvents[key] = warning;
+        return true;
     }
 
     private void PruneExpiredWarnings()
@@ -276,7 +280,8 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() =>
         {
             var isNew = !_warningEvents.ContainsKey(WarningKey(warning));
-            UpsertWarning(warning);
+            var accepted = UpsertWarning(warning);
+            if (!accepted) return;
             UpdateActiveWarnings(false);
             if (isNew && !warning.IsCancelled && _settings.AutoFocusEarlyWarning)
                 SeismicMap.SelectEarthquake(warning, true);

@@ -78,15 +78,9 @@ public sealed class WolfxRealtimeClient : IAsyncDisposable
 
             if (result.MessageType != WebSocketMessageType.Text) continue;
             var json = Encoding.UTF8.GetString(message.ToArray());
-            try
-            {
-                var warning = WolfxJsonParser.ParseEarlyWarning(source, json);
+            var warning = WolfxJsonParser.TryParseEarlyWarning(source, json);
+            if (warning is not null)
                 WarningReceived?.Invoke(this, warning);
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                // Ignore non-data keepalive messages.
-            }
         }
     }
 

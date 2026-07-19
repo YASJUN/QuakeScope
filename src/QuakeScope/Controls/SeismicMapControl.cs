@@ -18,9 +18,6 @@ public sealed class SeismicMapControl : FrameworkElement
     private Brush GridTextBrush = Brushes.Transparent;
     private Brush LabelBrush = Brushes.Transparent;
     private Brush SelectedBrush = Brushes.White;
-    private static readonly Brush CencBrush = FrozenBrush("#43D1C1");
-    private static readonly Brush JmaBrush = FrozenBrush("#58A9FF");
-    private static readonly Brush SichuanBrush = FrozenBrush("#C18BFF");
     private static readonly Brush MinorBrush = FrozenBrush("#4CC9B8");
     private static readonly Brush LightBrush = FrozenBrush("#E7C84B");
     private static readonly Brush StrongBrush = FrozenBrush("#FF974A");
@@ -34,12 +31,19 @@ public sealed class SeismicMapControl : FrameworkElement
     private static readonly Pen SWavePen = FrozenPen("#FF5757", 3);
     private static readonly Brush PWaveTextBrush = FrozenBrush("#83BCFF");
     private static readonly Brush SWaveTextBrush = FrozenBrush("#FF8585");
+    private static readonly Pen CencMarkerPen = FrozenPen("#43D1C1", 2.2);
+    private static readonly Pen JmaMarkerPen = FrozenPen("#58A9FF", 2.2);
+    private static readonly Pen SichuanMarkerPen = FrozenPen("#C18BFF", 2.2);
+    private static readonly Pen CencWarningPen = FrozenPen("#43D1C1", 2.4);
+    private static readonly Pen JmaWarningPen = FrozenPen("#58A9FF", 2.4);
+    private static readonly Pen SichuanWarningPen = FrozenPen("#C18BFF", 2.4);
 
     private readonly List<List<GeoPoint>> _landPolygons = [];
     private readonly List<List<GeoPoint>> _chinaPolygons = [];
     private readonly List<List<GeoPoint>> _japanPrefecturePolygons = [];
     private readonly List<List<GeoPoint>> _japanSeismicAreaPolygons = [];
     private readonly Dictionary<Earthquake, Point> _markerPoints = [];
+    private readonly Dictionary<(MapRegion Region, Size Size), DrawingGroup> _presetBaseMapCache = [];
     private readonly DispatcherTimer _animationTimer;
     private readonly TravelTimeCalculator _travelTimes = new();
     private IReadOnlyList<Earthquake> _earthquakes = [];
@@ -88,7 +92,9 @@ public sealed class SeismicMapControl : FrameworkElement
 
     public void SetEarthquakes(IEnumerable<Earthquake> earthquakes)
     {
-        _earthquakes = earthquakes.Where(item => item.Kind == EarthquakeKind.History).ToList();
+        _earthquakes = earthquakes.Where(item => item.Kind == EarthquakeKind.History)
+            .OrderBy(item => item.Magnitude)
+            .ToList();
         InvalidateVisual();
     }
 
@@ -130,6 +136,7 @@ public sealed class SeismicMapControl : FrameworkElement
         JapanPrefectureBrush = ResourceBrush("MapJapanBrush", "#182D37");
         JapanPrefecturePen = new Pen(ResourceBrush("MapBoundaryBrush", "#718B96"), 0.8);
         JapanSeismicAreaPen = new Pen(ResourceBrush("MapCoastBrush", "#405A66"), 0.45);
+        _presetBaseMapCache.Clear();
         _baseMapDrawing = null;
         InvalidateVisual();
     }
@@ -168,7 +175,7 @@ public sealed class SeismicMapControl : FrameworkElement
         if (ActualWidth <= 1 || ActualHeight <= 1) return;
 
         EnsureBaseMapDrawing();
-        if (_baseMapDrawing is not null) context.DrawDrawing(_baseMapDrawing);
+        if (_baseMapDrawing is not null) DrawBaseMap(context, _baseMapDrawing);
         DrawEarthquakes(context);
         DrawEarlyWarnings(context);
         DrawUserLocation(context);
@@ -178,6 +185,20 @@ public sealed class SeismicMapControl : FrameworkElement
     {
         var size = new Size(ActualWidth, ActualHeight);
         if (_baseMapDrawing is not null && _baseMapBounds == _bounds && _baseMapSize == size) return;
+        if (_dragStart is not null && _baseMapDrawing is not null && _baseMapSize == size) return;
+
+        if (_presetBaseMapCache.Keys.Any(key => key.Size != size))
+            _presetBaseMapCache.Clear();
+
+        var isPreset = _bounds == BoundsForRegion(_region);
+        var cacheKey = (_region, size);
+        if (isPreset && _presetBaseMapCache.TryGetValue(cacheKey, out var cached))
+        {
+            _baseMapDrawing = cached;
+            _baseMapBounds = _bounds;
+            _baseMapSize = size;
+            return;
+        }
 
         var drawing = new DrawingGroup();
         using (var context = drawing.Open())
@@ -192,6 +213,25 @@ public sealed class SeismicMapControl : FrameworkElement
         _baseMapDrawing = drawing;
         _baseMapBounds = _bounds;
         _baseMapSize = size;
+        if (isPreset) _presetBaseMapCache[cacheKey] = drawing;
+    }
+
+    private void DrawBaseMap(DrawingContext context, DrawingGroup drawing)
+    {
+        if (_dragStart is null || _baseMapBounds == _bounds || _baseMapSize != new Size(ActualWidth, ActualHeight))
+        {
+            context.DrawDrawing(drawing);
+            return;
+        }
+
+        var oldTransform = MapTransform.Create(_baseMapBounds, _baseMapSize);
+        var currentTransform = MapTransform.Create(_bounds, _baseMapSize);
+        var scale = currentTransform.Scale / oldTransform.Scale;
+        var offsetX = (oldTransform.Left - currentTransform.Left) * currentTransform.Scale;
+        var offsetY = (oldTransform.Top - currentTransform.Top) * currentTransform.Scale;
+        context.PushTransform(new MatrixTransform(scale, 0, 0, scale, offsetX, offsetY));
+        context.DrawDrawing(drawing);
+        context.Pop();
     }
 
     private void DrawCoordinateGrid(DrawingContext context)
@@ -278,17 +318,14 @@ public sealed class SeismicMapControl : FrameworkElement
     private void DrawEarthquakes(DrawingContext context)
     {
         _markerPoints.Clear();
-        foreach (var earthquake in _earthquakes.OrderBy(item => item.Magnitude))
+        foreach (var earthquake in _earthquakes)
         {
             if (!CoordinateIsVisible(earthquake.Longitude, earthquake.Latitude)) continue;
             var point = Project(earthquake.Longitude, earthquake.Latitude);
             _markerPoints[earthquake] = point;
             var radius = Math.Clamp(3.5 + earthquake.Magnitude * 1.3, 6, 15);
             var severityBrush = SeverityBrush(earthquake.Magnitude);
-            var sourcePen = new Pen(SourceBrush(earthquake.Source), 2.2);
-            sourcePen.Freeze();
-
-            context.DrawEllipse(severityBrush, sourcePen, point, radius, radius);
+            context.DrawEllipse(severityBrush, SourcePen(earthquake.Source, warning: false), point, radius, radius);
             if (ReferenceEquals(earthquake, _selectedEarthquake))
             {
                 context.DrawEllipse(null, new Pen(SelectedBrush, 2), point, radius + 5, radius + 5);
@@ -310,9 +347,7 @@ public sealed class SeismicMapControl : FrameworkElement
             if (!CoordinateIsVisible(warning.Longitude, warning.Latitude)) continue;
             var point = Project(warning.Longitude, warning.Latitude);
             _markerPoints[warning] = point;
-            var sourcePen = new Pen(SourceBrush(warning.Source), 2.4);
-            sourcePen.Freeze();
-            context.DrawEllipse(SeverityBrush(warning.Magnitude), sourcePen, point, 11, 11);
+            context.DrawEllipse(SeverityBrush(warning.Magnitude), SourcePen(warning.Source, warning: true), point, 11, 11);
             context.DrawLine(new Pen(SelectedBrush, 1.5), new Point(point.X - 16, point.Y), new Point(point.X + 16, point.Y));
             context.DrawLine(new Pen(SelectedBrush, 1.5), new Point(point.X, point.Y - 16), new Point(point.X, point.Y + 16));
 
@@ -398,12 +433,13 @@ public sealed class SeismicMapControl : FrameworkElement
             ? $"EEW · {earthquake.MagnitudeText} · +{Math.Max(0, (DateTimeOffset.Now - earthquake.OriginTime).TotalSeconds):0}s"
             : $"{earthquake.MagnitudeText}  ·  {earthquake.LocalTimeText}";
         var subtitle = MakeText(subtitleText,
-            new Typeface("Segoe UI Semibold"), 10.5, FrozenBrush("#BFD0D7"));
+            new Typeface("Segoe UI Semibold"), 10.5, ResourceBrush("SecondaryTextBrush", "#BFD0D7"));
         var width = Math.Max(title.Width, subtitle.Width) + 18;
         var height = 48d;
         var x = Math.Clamp(point.X + radius + 8, 8, Math.Max(8, ActualWidth - width - 8));
         var y = Math.Clamp(point.Y - height / 2, 8, Math.Max(8, ActualHeight - height - 8));
-        context.DrawRoundedRectangle(FrozenBrush("#E6142028"), FrozenPen("#526C78", 1),
+        context.DrawRoundedRectangle(ResourceBrush("OverlayBrush", "#E6142028"),
+            new Pen(ResourceBrush("MapBoundaryBrush", "#526C78"), 1),
             new Rect(x, y, width, height), 5, 5);
         context.DrawText(title, new Point(x + 9, y + 6));
         context.DrawText(subtitle, new Point(x + 9, y + 27));
@@ -455,6 +491,7 @@ public sealed class SeismicMapControl : FrameworkElement
         _dragStart = null;
         Cursor = Cursors.Cross;
         ReleaseMouseCapture();
+        InvalidateVisual();
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
@@ -578,11 +615,13 @@ public sealed class SeismicMapControl : FrameworkElement
 
     private static double WrapLongitude(double longitude) => longitude;
 
-    private static Brush SourceBrush(string source)
+    private static Pen SourcePen(string source, bool warning)
     {
-        if (source.Contains("JMA", StringComparison.OrdinalIgnoreCase)) return JmaBrush;
-        if (source.Contains("四川", StringComparison.OrdinalIgnoreCase)) return SichuanBrush;
-        return CencBrush;
+        if (source.Contains("JMA", StringComparison.OrdinalIgnoreCase))
+            return warning ? JmaWarningPen : JmaMarkerPen;
+        if (source.Contains("四川", StringComparison.OrdinalIgnoreCase))
+            return warning ? SichuanWarningPen : SichuanMarkerPen;
+        return warning ? CencWarningPen : CencMarkerPen;
     }
 
     private static Brush SeverityBrush(double magnitude) => magnitude switch
@@ -622,6 +661,14 @@ public sealed class SeismicMapControl : FrameworkElement
     }
 
     private readonly record struct GeoPoint(double Longitude, double Latitude);
+
+    private static MapBounds BoundsForRegion(MapRegion region) => region switch
+    {
+        MapRegion.China => MapBounds.China,
+        MapRegion.Japan => MapBounds.Japan,
+        MapRegion.World => MapBounds.World,
+        _ => MapBounds.EastAsia
+    };
 
     private readonly record struct MapTransform(double Left, double Top, double Scale, double Width, double Height)
     {

@@ -63,7 +63,8 @@ public sealed class WolfxApiClient : IDisposable
         string source, string endpoint, CancellationToken cancellationToken)
     {
         var json = await GetAsync(endpoint, cancellationToken);
-        return [WolfxJsonParser.ParseEarlyWarning(source, json)];
+        var warning = WolfxJsonParser.TryParseEarlyWarning(source, json);
+        return warning is null ? [] : [warning];
     }
 
     private async Task<string> GetAsync(string endpoint, CancellationToken cancellationToken)
