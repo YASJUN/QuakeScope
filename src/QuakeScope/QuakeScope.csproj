@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>QuakeScope</AssemblyName>
     <RootNamespace>QuakeScope</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Authors>QuakeScope contributors</Authors>
     <Description>Wolfx API powered earthquake situation viewer for Windows.</Description>
     <ApplicationIcon>Assets\app-icon.ico</ApplicationIcon>
@@ -19,6 +19,8 @@
     <Resource Include="Assets\ChinaPRC.json" />
     <Resource Include="Assets\tjma2001.txt" />
     <Resource Include="Assets\ttjb.txt" />
+    <Resource Include="Assets\japan-prefectures.json" />
+    <Resource Include="Assets\japan-seismic-areas.json" />
     <Resource Include="Assets\app-icon.png" />
   </ItemGroup>
 

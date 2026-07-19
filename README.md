@@ -12,11 +12,16 @@ QuakeScope 是一款面向 Windows 的东亚地震态势桌面应用。它使用
 - JMA、CENC、四川三路 EEW WebSocket 实时监听
 - EEW 与历史列表完全分离，支持多个活动事件同时更新、取消与最终报
 - 基于 JMA2001/JB 走时表按深度插值绘制实时 P 波、S 波传播圈
+- 等比例 Web Mercator 地图，在窗口最大化或缩放时不会拉伸变形
 - 中国、日本、东亚和全球视图，支持滚轮缩放、拖动与震中点选
+- 日本 47 都道府县边界与气象厅地震信息细分区域离线图层
+- 亮色、暗色及跟随系统主题，可在设置窗口即时切换
+- 用户所在地标记、启动视图、刷新频率、波圈标签及 EEW 自动聚焦设置
+- 根据所在地计算 EEW 震中距离与 S 波预计到达状态
 - 来源、最低震级、地点与速报/预警筛选
 - 地震详情、最新预警横条和震级分色
 - 90 秒自动刷新、手动刷新和网络失败本地缓存
-- 离线内置 ChinaPRC 中国大陆省级边界与世界底图，不依赖地图 Key 或在线瓦片
+- 离线内置中国标准地图、日本行政区与世界底图，不依赖地图 Key 或在线瓦片
 
 > 本应用仅供防灾信息参考，不替代当地政府、气象或地震主管部门的正式发布。
 
@@ -45,7 +50,8 @@ dotnet publish src/QuakeScope/QuakeScope.csproj `
 ## 数据与地图
 
 - 地震与预警数据：[Wolfx Open API](https://wolfx.jp/apidoc.html)
-- 世界底图：[world.geo.json](https://github.com/johan/world.geo.json)，来源为 Natural Earth；中国要素由应用移除后叠加 ChinaPRC 边界
-- 中国大陆边界与 JMA2001/JB 走时表：来自用户提供的 `eewmap2` 参考项目，地图数据标注为高德地图
+- 世界底图：[world.geo.json](https://github.com/johan/world.geo.json)，来源为 Natural Earth；中国地图叠加中国标准地图边界
+- 日本地图：用户提供的 `eewmap2` 数据，包括 47 都道府县与气象厅地震信息细分区域
+- P/S 波传播：用户提供的 JMA2001/JB 走时表，按震源深度与距离插值
 
 API 数据的可用性与授权归各数据提供方所有。本仓库的应用代码采用 MIT License。

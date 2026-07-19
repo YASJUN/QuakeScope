@@ -16,7 +16,7 @@
             <RowDefinition Height="32" />
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="#0E171F" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
+        <Border Grid.Row="0" Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1">
             <Grid Margin="20,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -36,31 +36,31 @@
                     </Grid>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="QuakeScope" FontFamily="Segoe UI Semibold" FontSize="19" />
-                        <TextBlock Text="东亚地震态势 · Wolfx 数据" Foreground="{StaticResource SecondaryTextBrush}" FontSize="11" />
+                        <TextBlock Text="东亚地震态势 · Wolfx 数据" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" />
                     </StackPanel>
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <StackPanel Margin="0,0,28,0">
-                        <TextBlock Text="记录" Foreground="{StaticResource SecondaryTextBrush}" FontSize="10" />
+                        <TextBlock Text="记录" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="10" />
                         <TextBlock x:Name="RecordCountText" Text="--" FontFamily="Segoe UI Semibold" FontSize="17" />
                     </StackPanel>
                     <StackPanel>
-                        <TextBlock Text="当前最强" Foreground="{StaticResource SecondaryTextBrush}" FontSize="10" />
+                        <TextBlock Text="当前最强" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="10" />
                         <TextBlock x:Name="StrongestText" Text="--" FontFamily="Segoe UI Semibold" FontSize="17" />
                     </StackPanel>
                 </StackPanel>
 
-                <Border Grid.Column="4" Background="#0A1118" BorderBrush="#253641" BorderThickness="1"
+                <Border Grid.Column="4" Background="{DynamicResource ControlBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
                         CornerRadius="6" Padding="3" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
                         <RadioButton x:Name="EastAsiaRegion" Content="东亚" GroupName="Region" IsChecked="True"
                                      Style="{StaticResource SegmentButtonStyle}" Click="Region_Click" Tag="EastAsia" />
-                        <RadioButton Content="中国" GroupName="Region" Style="{StaticResource SegmentButtonStyle}"
+                        <RadioButton x:Name="ChinaRegion" Content="中国" GroupName="Region" Style="{StaticResource SegmentButtonStyle}"
                                      Click="Region_Click" Tag="China" />
-                        <RadioButton Content="日本" GroupName="Region" Style="{StaticResource SegmentButtonStyle}"
+                        <RadioButton x:Name="JapanRegion" Content="日本" GroupName="Region" Style="{StaticResource SegmentButtonStyle}"
                                      Click="Region_Click" Tag="Japan" />
-                        <RadioButton Content="全球" GroupName="Region" Style="{StaticResource SegmentButtonStyle}"
+                        <RadioButton x:Name="WorldRegion" Content="全球" GroupName="Region" Style="{StaticResource SegmentButtonStyle}"
                                      Click="Region_Click" Tag="World" />
                     </StackPanel>
                 </Border>
@@ -70,13 +70,15 @@
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Ellipse x:Name="LiveDot" Fill="#62737D" Width="7" Height="7" Margin="0,0,6,0" />
                             <TextBlock x:Name="LiveStatusText" Text="连接实时源" FontSize="11"
-                                       Foreground="{StaticResource SecondaryTextBrush}" />
+                                       Foreground="{DynamicResource SecondaryTextBrush}" />
                         </StackPanel>
                         <TextBlock x:Name="UpdatedText" Text="尚未更新" FontSize="10"
                                    Foreground="#627784" HorizontalAlignment="Right" />
                     </StackPanel>
                     <Button x:Name="RefreshButton" Content="&#xE72C;" Style="{StaticResource IconButtonStyle}"
                             Click="RefreshButton_Click" ToolTip="立即刷新所有数据源" />
+                    <Button Content="&#xE713;" Style="{StaticResource IconButtonStyle}" Click="SettingsButton_Click"
+                            ToolTip="设置" Margin="6,0,0,0" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -100,13 +102,14 @@
                 </Border>
                 <StackPanel Grid.Column="2">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="{Binding Location}" FontSize="15" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Location}" Foreground="#FFF4E4" FontSize="15" FontWeight="SemiBold" />
                         <TextBlock Text="{Binding MagnitudeText}" Foreground="#FFCA76" FontSize="15"
                                    FontWeight="SemiBold" Margin="12,0,0,0" />
-                        <TextBlock Text="{Binding ReportText}" Foreground="{StaticResource SecondaryTextBrush}"
+                        <TextBlock Text="{Binding ReportText}" Foreground="#CDB99E"
                                    FontSize="12" Margin="10,2,0,0" />
                     </StackPanel>
-                    <TextBlock x:Name="EewMetaText" Foreground="#BFA98D" FontSize="11" Margin="0,3,0,0" />
+                    <TextBlock x:Name="EewMetaText" Foreground="#BFA98D" FontSize="11" Margin="0,3,0,0"
+                               TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <Button Grid.Column="3" Content="在地图中定位" Style="{StaticResource CommandButtonStyle}"
                         Click="LocateEew_Click" VerticalAlignment="Center" />
@@ -119,15 +122,15 @@
                 <ColumnDefinition Width="400" />
             </Grid.ColumnDefinitions>
 
-            <Grid Grid.Column="0" Background="#08151C">
+            <Grid Grid.Column="0" Background="{DynamicResource MapOceanBrush}">
                 <controls:SeismicMapControl x:Name="SeismicMap"
                     SelectedEarthquakeChanged="SeismicMap_SelectedEarthquakeChanged" />
 
                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16"
-                        Background="#E6121C24" BorderBrush="#344A55" BorderThickness="1"
+                        Background="{DynamicResource OverlayBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
                         CornerRadius="6" Padding="10,7">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="震中" Foreground="{StaticResource SecondaryTextBrush}" FontSize="11" Margin="0,0,10,0" />
+                        <TextBlock Text="震中" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" Margin="0,0,10,0" />
                         <Ellipse Fill="#4CC9B8" Width="8" Height="8" Margin="0,0,4,0" />
                         <TextBlock Text="&lt; 3.5" FontSize="10" Margin="0,0,10,0" />
                         <Ellipse Fill="#E7C84B" Width="8" Height="8" Margin="0,0,4,0" />
@@ -149,19 +152,21 @@
                             ToolTip="缩小地图" Margin="0,6,0,0" />
                     <Button Content="&#xE80F;" Style="{StaticResource IconButtonStyle}" Click="ResetMap_Click"
                             ToolTip="恢复当前区域" Margin="0,6,0,0" />
+                    <Button x:Name="UserLocationButton" Content="&#xE707;" Style="{StaticResource IconButtonStyle}"
+                            Click="LocateUser_Click" ToolTip="定位到我的位置" Margin="0,6,0,0" Visibility="Collapsed" />
                 </StackPanel>
 
                 <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16"
-                        Background="#D9121C24" CornerRadius="5" Padding="9,6">
+                        Background="{DynamicResource OverlayBrush}" CornerRadius="5" Padding="9,6">
                     <TextBlock Text="滚轮缩放 · 拖动平移 · 点选震中" Foreground="#78909B" FontSize="10" />
                 </Border>
                 <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16"
-                        Background="#D9121C24" CornerRadius="5" Padding="9,6">
-                    <TextBlock Text="中国边界：ChinaPRC · 离线内置" Foreground="#78909B" FontSize="10" />
+                        Background="{DynamicResource OverlayBrush}" CornerRadius="5" Padding="9,6">
+                    <TextBlock Text="中国标准地图 · 日本都道府县/气象分区 · 离线内置" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="10" />
                 </Border>
             </Grid>
 
-            <Border Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}"
+            <Border Grid.Column="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource LineBrush}"
                     BorderThickness="1,0,0,0">
                 <Grid Margin="14">
                     <Grid.RowDefinitions>
@@ -217,7 +222,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="最低震级" Foreground="{StaticResource SecondaryTextBrush}" FontSize="11"
+                        <TextBlock Text="最低震级" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11"
                                    VerticalAlignment="Center" />
                         <Slider x:Name="MagnitudeSlider" Grid.Column="1" Minimum="0" Maximum="7" Value="0"
                                 TickFrequency="0.5" IsSnapToTickEnabled="True" Margin="12,0"
@@ -228,7 +233,7 @@
 
                     <Grid Grid.Row="3">
                         <ListBox x:Name="EventList" Background="Transparent" BorderThickness="0"
-                                 Foreground="{StaticResource PrimaryTextBrush}"
+                                 Foreground="{DynamicResource PrimaryTextBrush}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  SelectionChanged="EventList_SelectionChanged"
@@ -243,18 +248,18 @@
                                     <Setter Property="Template">
                                         <Setter.Value>
                                             <ControlTemplate TargetType="ListBoxItem">
-                                                <Border x:Name="ItemBorder" Background="{StaticResource CardBrush}"
-                                                        BorderBrush="#263A46" BorderThickness="1" CornerRadius="6"
+                                                <Border x:Name="ItemBorder" Background="{DynamicResource CardBrush}"
+                                                        BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6"
                                                         Padding="11" Cursor="Hand">
                                                     <ContentPresenter />
                                                 </Border>
                                                 <ControlTemplate.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ItemBorder" Property="Background" Value="#1A2A35" />
-                                                        <Setter TargetName="ItemBorder" Property="BorderBrush" Value="#3A5360" />
+                                                        <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource CardHoverBrush}" />
+                                                        <Setter TargetName="ItemBorder" Property="BorderBrush" Value="{DynamicResource SecondaryTextBrush}" />
                                                     </Trigger>
                                                     <Trigger Property="IsSelected" Value="True">
-                                                        <Setter TargetName="ItemBorder" Property="Background" Value="#193038" />
+                                                        <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource CardSelectedBrush}" />
                                                         <Setter TargetName="ItemBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
                                                     </Trigger>
                                                 </ControlTemplate.Triggers>
@@ -287,7 +292,7 @@
                                             <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
                                                 <Ellipse Fill="{Binding Source, Converter={StaticResource SourceBrushConverter}}"
                                                          Width="6" Height="6" Margin="0,0,5,0" />
-                                                <TextBlock Text="{Binding Source}" Foreground="{StaticResource SecondaryTextBrush}" FontSize="10" />
+                                                <TextBlock Text="{Binding Source}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="10" />
                                                 <TextBlock Text="{Binding DepthText}" Foreground="#718690" FontSize="10" Margin="9,0,0,0" />
                                             </StackPanel>
                                         </StackPanel>
@@ -310,7 +315,7 @@
                         </StackPanel>
                     </Grid>
 
-                    <Border Grid.Row="4" x:Name="DetailPanel" Background="#0C151C" BorderBrush="#2B3D47"
+                    <Border Grid.Row="4" x:Name="DetailPanel" Background="{DynamicResource DetailBrush}" BorderBrush="{DynamicResource LineBrush}"
                             BorderThickness="1" CornerRadius="6" Padding="13" Margin="0,8,0,0"
                             DataContext="{Binding SelectedItem, ElementName=EventList}"
                             Visibility="{Binding SelectedItem, ElementName=EventList, Converter={StaticResource NullToVisibilityConverter}}">
@@ -362,7 +367,7 @@
             </Border>
         </Grid>
 
-        <Border Grid.Row="3" Background="#0B141B" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0">
+        <Border Grid.Row="3" Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0">
             <Grid Margin="18,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

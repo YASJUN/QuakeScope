@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _refreshTimer;
     private readonly DispatcherTimer _warningTimer;
     private readonly CancellationTokenSource _shutdown = new();
+    private AppSettings _settings = App.Settings.Clone();
     private List<Earthquake> _historyEvents = [];
     private List<Earthquake> _activeWarnings = [];
     private Earthquake? _displayedWarning;
@@ -38,6 +39,7 @@ public partial class MainWindow : Window
             Width = Math.Max(MinWidth, captureSize.Width);
             Height = Math.Max(MinHeight, captureSize.Height);
         }
+        if (App.CaptureMaximized) WindowState = WindowState.Maximized;
 
         EventList.ItemsSource = _filteredEvents;
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(90) };
@@ -48,6 +50,7 @@ public partial class MainWindow : Window
             _warningTimerTicks++;
             UpdateActiveWarnings(_warningTimerTicks % 5 == 0);
         };
+        ApplySettings(initial: true);
 
         Loaded += MainWindow_Loaded;
         Closed += MainWindow_Closed;
@@ -74,6 +77,18 @@ public partial class MainWindow : Window
         {
             AddDemoWarnings();
             ApplyFilters();
+        }
+
+        if (!string.IsNullOrWhiteSpace(App.CaptureSettingsPath))
+        {
+            var dialog = new SettingsWindow(_settings)
+            {
+                Owner = this,
+                CapturePath = App.CaptureSettingsPath
+            };
+            dialog.ShowDialog();
+            Close();
+            return;
         }
 
         if (!string.IsNullOrWhiteSpace(App.CapturePath))
@@ -250,8 +265,9 @@ public partial class MainWindow : Window
 
         EewBanner.DataContext = _displayedWarning;
         EewStateText.Text = $"实时预警 {_warningDisplayIndex + 1}/{_activeWarnings.Count}";
+        var locationStatus = BuildUserLocationStatus(_displayedWarning, elapsed);
         EewMetaText.Text =
-            $"{_displayedWarning.Source} · +{elapsed:0}s · P波 {radii.PWaveKm:0} km · S波 {radii.SWaveKm:0} km · {_displayedWarning.DepthText}";
+            $"{_displayedWarning.Source} · +{elapsed:0}s · P波 {radii.PWaveKm:0} km · S波 {radii.SWaveKm:0} km · {_displayedWarning.DepthText}{locationStatus}";
         EewBanner.Visibility = Visibility.Visible;
     }
 
@@ -259,8 +275,11 @@ public partial class MainWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
+            var isNew = !_warningEvents.ContainsKey(WarningKey(warning));
             UpsertWarning(warning);
             UpdateActiveWarnings(false);
+            if (isNew && !warning.IsCancelled && _settings.AutoFocusEarlyWarning)
+                SeismicMap.SelectEarthquake(warning, true);
             StatusText.Text = warning.IsCancelled
                 ? $"{warning.Source} 已取消事件 {warning.EventId}"
                 : $"收到 {warning.Source} 实时更新 · {warning.Location}";
@@ -277,6 +296,24 @@ public partial class MainWindow : Window
     }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshDataAsync(false);
+
+    private void SettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SettingsWindow(_settings) { Owner = this };
+        if (dialog.ShowDialog() == true)
+        {
+            _settings = dialog.ResultSettings;
+            App.Settings = _settings.Clone();
+            App.SettingsService.Save(App.Settings);
+            ApplySettings(initial: false);
+            StatusText.Text = "设置已保存";
+        }
+        else
+        {
+            ThemeManager.Apply(_settings.Theme);
+            SeismicMap.ApplyTheme();
+        }
+    }
 
     private void Filter_Changed(object sender, RoutedEventArgs e)
     {
@@ -316,6 +353,69 @@ public partial class MainWindow : Window
     private void LocateEew_Click(object sender, RoutedEventArgs e)
     {
         if (_displayedWarning is not null) SeismicMap.SelectEarthquake(_displayedWarning, true);
+    }
+
+    private void LocateUser_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settings.ShowUserLocation) SeismicMap.CenterOnLocation(CurrentUserLocation());
+    }
+
+    private void ApplySettings(bool initial)
+    {
+        ThemeManager.Apply(_settings.Theme);
+        SeismicMap.ApplyTheme();
+        _refreshTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(_settings.RefreshIntervalSeconds, 30, 600));
+        SeismicMap.SetShowWaveLabels(_settings.ShowWaveLabels);
+        SeismicMap.SetUserLocation(_settings.ShowUserLocation ? CurrentUserLocation() : null);
+        UserLocationButton.Visibility = _settings.ShowUserLocation ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!initial) return;
+        var region = _settings.StartupView switch
+        {
+            StartupMapView.China => MapRegion.China,
+            StartupMapView.Japan => MapRegion.Japan,
+            StartupMapView.World => MapRegion.World,
+            _ => MapRegion.EastAsia
+        };
+        _activeRegion = region;
+        SeismicMap.SetRegion(region);
+        SelectRegionButton(region);
+        if (_settings.StartupView == StartupMapView.UserLocation)
+            SeismicMap.CenterOnLocation(CurrentUserLocation());
+    }
+
+    private UserLocation CurrentUserLocation() =>
+        new(_settings.LocationName, _settings.Latitude, _settings.Longitude);
+
+    private string BuildUserLocationStatus(Earthquake warning, double elapsedSeconds)
+    {
+        if (!_settings.ShowUserLocation) return string.Empty;
+        var distance = HaversineKm(
+            warning.Latitude, warning.Longitude, _settings.Latitude, _settings.Longitude);
+        var arrival = _travelTimes.CalculateArrivalTimes(warning.DepthKm, distance);
+        var remaining = arrival.SWaveSeconds - elapsedSeconds;
+        var arrivalText = remaining > 0.5 ? $"S波约 {remaining:0} 秒后到达" : "S波预计已到达";
+        return $" · 距{_settings.LocationName} {distance:0} km · {arrivalText}";
+    }
+
+    private void SelectRegionButton(MapRegion region)
+    {
+        EastAsiaRegion.IsChecked = region == MapRegion.EastAsia;
+        ChinaRegion.IsChecked = region == MapRegion.China;
+        JapanRegion.IsChecked = region == MapRegion.Japan;
+        WorldRegion.IsChecked = region == MapRegion.World;
+    }
+
+    private static double HaversineKm(double latitude1, double longitude1, double latitude2, double longitude2)
+    {
+        const double earthRadiusKm = 6371.0088;
+        var lat1 = latitude1 * Math.PI / 180;
+        var lat2 = latitude2 * Math.PI / 180;
+        var deltaLat = (latitude2 - latitude1) * Math.PI / 180;
+        var deltaLon = (longitude2 - longitude1) * Math.PI / 180;
+        var value = Math.Sin(deltaLat / 2) * Math.Sin(deltaLat / 2) +
+                    Math.Cos(lat1) * Math.Cos(lat2) * Math.Sin(deltaLon / 2) * Math.Sin(deltaLon / 2);
+        return earthRadiusKm * 2 * Math.Atan2(Math.Sqrt(value), Math.Sqrt(1 - value));
     }
 
     private void AddDemoWarnings()

@@ -11,13 +11,13 @@ namespace QuakeScope.Controls;
 
 public sealed class SeismicMapControl : FrameworkElement
 {
-    private static readonly Brush OceanBrush = FrozenBrush("#08151C");
-    private static readonly Brush LandBrush = FrozenBrush("#142630");
-    private static readonly Pen CoastPen = FrozenPen("#2B4652", 0.8);
-    private static readonly Pen GridPen = FrozenPen("#18303B", 0.65);
-    private static readonly Brush GridTextBrush = FrozenBrush("#4E6874");
-    private static readonly Brush LabelBrush = FrozenBrush("#8098A3");
-    private static readonly Brush SelectedBrush = FrozenBrush("#FFFFFF");
+    private Brush OceanBrush = Brushes.Transparent;
+    private Brush LandBrush = Brushes.Transparent;
+    private Pen CoastPen = new(Brushes.Transparent, 0.8);
+    private Pen GridPen = new(Brushes.Transparent, 0.65);
+    private Brush GridTextBrush = Brushes.Transparent;
+    private Brush LabelBrush = Brushes.Transparent;
+    private Brush SelectedBrush = Brushes.White;
     private static readonly Brush CencBrush = FrozenBrush("#43D1C1");
     private static readonly Brush JmaBrush = FrozenBrush("#58A9FF");
     private static readonly Brush SichuanBrush = FrozenBrush("#C18BFF");
@@ -25,8 +25,11 @@ public sealed class SeismicMapControl : FrameworkElement
     private static readonly Brush LightBrush = FrozenBrush("#E7C84B");
     private static readonly Brush StrongBrush = FrozenBrush("#FF974A");
     private static readonly Brush SevereBrush = FrozenBrush("#F25555");
-    private static readonly Brush ChinaProvinceBrush = FrozenBrush("#193039");
-    private static readonly Pen ChinaBoundaryPen = FrozenPen("#4F6C77", 0.8);
+    private Brush ChinaProvinceBrush = Brushes.Transparent;
+    private Pen ChinaBoundaryPen = new(Brushes.Transparent, 0.8);
+    private Brush JapanPrefectureBrush = Brushes.Transparent;
+    private Pen JapanPrefecturePen = new(Brushes.Transparent, 0.8);
+    private Pen JapanSeismicAreaPen = new(Brushes.Transparent, 0.45);
     private static readonly Pen PWavePen = FrozenPen("#4B9EFF", 2.2);
     private static readonly Pen SWavePen = FrozenPen("#FF5757", 3);
     private static readonly Brush PWaveTextBrush = FrozenBrush("#83BCFF");
@@ -34,18 +37,26 @@ public sealed class SeismicMapControl : FrameworkElement
 
     private readonly List<List<GeoPoint>> _landPolygons = [];
     private readonly List<List<GeoPoint>> _chinaPolygons = [];
+    private readonly List<List<GeoPoint>> _japanPrefecturePolygons = [];
+    private readonly List<List<GeoPoint>> _japanSeismicAreaPolygons = [];
     private readonly Dictionary<Earthquake, Point> _markerPoints = [];
     private readonly DispatcherTimer _animationTimer;
     private readonly TravelTimeCalculator _travelTimes = new();
     private IReadOnlyList<Earthquake> _earthquakes = [];
     private IReadOnlyList<Earthquake> _earlyWarnings = [];
+    private UserLocation? _userLocation;
+    private bool _showWaveLabels = true;
     private Earthquake? _selectedEarthquake;
     private MapBounds _bounds = MapBounds.EastAsia;
+    private MapRegion _region = MapRegion.EastAsia;
     private Point? _dragStart;
     private MapBounds _dragBounds;
     private DrawingGroup? _baseMapDrawing;
     private MapBounds _baseMapBounds;
     private Size _baseMapSize;
+    private MapTransform _mapTransform;
+    private MapBounds _transformBounds;
+    private Size _transformSize;
 
     public event EventHandler<Earthquake?>? SelectedEarthquakeChanged;
 
@@ -55,8 +66,13 @@ public sealed class SeismicMapControl : FrameworkElement
         ClipToBounds = true;
         Cursor = Cursors.Cross;
         SnapsToDevicePixels = true;
+        ApplyTheme();
         LoadLandGeometry();
         LoadGeoJsonResource("/QuakeScope;component/Assets/ChinaPRC.json", _chinaPolygons, 0.008);
+        LoadGeoJsonResource(
+            "/QuakeScope;component/Assets/japan-prefectures.json", _japanPrefecturePolygons, 0.003);
+        LoadGeoJsonResource(
+            "/QuakeScope;component/Assets/japan-seismic-areas.json", _japanSeismicAreaPolygons, 0.002);
 
         _animationTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -82,10 +98,46 @@ public sealed class SeismicMapControl : FrameworkElement
         InvalidateVisual();
     }
 
+    public void SetUserLocation(UserLocation? location)
+    {
+        _userLocation = location;
+        InvalidateVisual();
+    }
+
+    public void SetShowWaveLabels(bool show)
+    {
+        _showWaveLabels = show;
+        InvalidateVisual();
+    }
+
+    public void CenterOnLocation(UserLocation location)
+    {
+        _bounds = MapBounds.Centered(location.Longitude, location.Latitude, 24, 16);
+        InvalidateVisual();
+    }
+
+    public void ApplyTheme()
+    {
+        OceanBrush = ResourceBrush("MapOceanBrush", "#08151C");
+        LandBrush = ResourceBrush("MapLandBrush", "#142630");
+        CoastPen = new Pen(ResourceBrush("MapCoastBrush", "#2B4652"), 0.8);
+        GridPen = new Pen(ResourceBrush("MapGridBrush", "#18303B"), 0.65);
+        GridTextBrush = ResourceBrush("MapLabelBrush", "#4E6874");
+        LabelBrush = ResourceBrush("MapLabelBrush", "#8098A3");
+        SelectedBrush = ResourceBrush("PrimaryTextBrush", "#FFFFFF");
+        ChinaProvinceBrush = ResourceBrush("MapChinaBrush", "#193039");
+        ChinaBoundaryPen = new Pen(ResourceBrush("MapBoundaryBrush", "#4F6C77"), 0.8);
+        JapanPrefectureBrush = ResourceBrush("MapJapanBrush", "#182D37");
+        JapanPrefecturePen = new Pen(ResourceBrush("MapBoundaryBrush", "#718B96"), 0.8);
+        JapanSeismicAreaPen = new Pen(ResourceBrush("MapCoastBrush", "#405A66"), 0.45);
+        _baseMapDrawing = null;
+        InvalidateVisual();
+    }
+
     public void SelectEarthquake(Earthquake? earthquake, bool center = false)
     {
         _selectedEarthquake = earthquake;
-        if (center && earthquake is not null && !_bounds.Contains(earthquake.Longitude, earthquake.Latitude))
+        if (center && earthquake is not null && !CoordinateIsVisible(earthquake.Longitude, earthquake.Latitude))
         {
             var lonSpan = Math.Min(_bounds.LongitudeSpan, 55);
             var latSpan = Math.Min(_bounds.LatitudeSpan, 35);
@@ -96,6 +148,7 @@ public sealed class SeismicMapControl : FrameworkElement
 
     public void SetRegion(MapRegion region)
     {
+        _region = region;
         _bounds = region switch
         {
             MapRegion.China => MapBounds.China,
@@ -118,6 +171,7 @@ public sealed class SeismicMapControl : FrameworkElement
         if (_baseMapDrawing is not null) context.DrawDrawing(_baseMapDrawing);
         DrawEarthquakes(context);
         DrawEarlyWarnings(context);
+        DrawUserLocation(context);
     }
 
     private void EnsureBaseMapDrawing()
@@ -131,6 +185,7 @@ public sealed class SeismicMapControl : FrameworkElement
             DrawCoordinateGrid(context);
             DrawLand(context);
             DrawChinaBoundaries(context);
+            DrawJapanBoundaries(context);
             DrawPlaceLabels(context);
         }
         drawing.Freeze();
@@ -141,23 +196,24 @@ public sealed class SeismicMapControl : FrameworkElement
 
     private void DrawCoordinateGrid(DrawingContext context)
     {
-        var longitudeStep = _bounds.LongitudeSpan > 200 ? 30 : _bounds.LongitudeSpan > 80 ? 10 : 5;
-        var latitudeStep = _bounds.LatitudeSpan > 100 ? 20 : _bounds.LatitudeSpan > 45 ? 10 : 5;
+        var visibleBounds = GetVisibleBounds();
+        var longitudeStep = visibleBounds.LongitudeSpan > 200 ? 30 : visibleBounds.LongitudeSpan > 80 ? 10 : 5;
+        var latitudeStep = visibleBounds.LatitudeSpan > 100 ? 20 : visibleBounds.LatitudeSpan > 45 ? 10 : 5;
         var typeface = new Typeface("Segoe UI");
 
-        for (var lon = Math.Ceiling(_bounds.MinLongitude / longitudeStep) * longitudeStep;
-             lon <= _bounds.MaxLongitude; lon += longitudeStep)
+        for (var lon = Math.Ceiling(visibleBounds.MinLongitude / longitudeStep) * longitudeStep;
+             lon <= visibleBounds.MaxLongitude; lon += longitudeStep)
         {
-            var x = Project(lon, _bounds.MinLatitude).X;
+            var x = Project(lon, visibleBounds.MinLatitude).X;
             context.DrawLine(GridPen, new Point(x, 0), new Point(x, ActualHeight));
             var text = MakeText($"{Math.Abs(lon):0}°{(lon >= 0 ? "E" : "W")}", typeface, 10, GridTextBrush);
             context.DrawText(text, new Point(x + 4, ActualHeight - 18));
         }
 
-        for (var lat = Math.Ceiling(_bounds.MinLatitude / latitudeStep) * latitudeStep;
-             lat <= _bounds.MaxLatitude; lat += latitudeStep)
+        for (var lat = Math.Ceiling(visibleBounds.MinLatitude / latitudeStep) * latitudeStep;
+             lat <= visibleBounds.MaxLatitude; lat += latitudeStep)
         {
-            var y = Project(_bounds.MinLongitude, lat).Y;
+            var y = Project(visibleBounds.MinLongitude, lat).Y;
             context.DrawLine(GridPen, new Point(0, y), new Point(ActualWidth, y));
             var text = MakeText($"{Math.Abs(lat):0}°{(lat >= 0 ? "N" : "S")}", typeface, 10, GridTextBrush);
             context.DrawText(text, new Point(7, y + 3));
@@ -172,6 +228,13 @@ public sealed class SeismicMapControl : FrameworkElement
     private void DrawChinaBoundaries(DrawingContext context)
     {
         DrawPolygons(context, _chinaPolygons, ChinaProvinceBrush, ChinaBoundaryPen);
+    }
+
+    private void DrawJapanBoundaries(DrawingContext context)
+    {
+        DrawPolygons(context, _japanPrefecturePolygons, JapanPrefectureBrush, JapanPrefecturePen);
+        if (_region == MapRegion.Japan || GetVisibleBounds().LongitudeSpan <= 42)
+            DrawPolygons(context, _japanSeismicAreaPolygons, Brushes.Transparent, JapanSeismicAreaPen);
     }
 
     private void DrawPolygons(DrawingContext context, IEnumerable<List<GeoPoint>> polygons, Brush fill, Pen border)
@@ -204,7 +267,7 @@ public sealed class SeismicMapControl : FrameworkElement
         var typeface = new Typeface("Microsoft YaHei UI");
         foreach (var label in labels)
         {
-            if (!_bounds.Contains(label.Longitude, label.Latitude)) continue;
+            if (!CoordinateIsVisible(label.Longitude, label.Latitude)) continue;
             var point = Project(label.Longitude, label.Latitude);
             context.DrawEllipse(LabelBrush, null, point, 1.8, 1.8);
             var text = MakeText(label.Name, typeface, 10.5, LabelBrush);
@@ -217,7 +280,7 @@ public sealed class SeismicMapControl : FrameworkElement
         _markerPoints.Clear();
         foreach (var earthquake in _earthquakes.OrderBy(item => item.Magnitude))
         {
-            if (!_bounds.Contains(earthquake.Longitude, earthquake.Latitude)) continue;
+            if (!CoordinateIsVisible(earthquake.Longitude, earthquake.Latitude)) continue;
             var point = Project(earthquake.Longitude, earthquake.Latitude);
             _markerPoints[earthquake] = point;
             var radius = Math.Clamp(3.5 + earthquake.Magnitude * 1.3, 6, 15);
@@ -244,7 +307,7 @@ public sealed class SeismicMapControl : FrameworkElement
             DrawWaveCircle(context, warning, radii.PWaveKm, PWavePen, PWaveTextBrush, "P");
             DrawWaveCircle(context, warning, radii.SWaveKm, SWavePen, SWaveTextBrush, "S");
 
-            if (!_bounds.Contains(warning.Longitude, warning.Latitude)) continue;
+            if (!CoordinateIsVisible(warning.Longitude, warning.Latitude)) continue;
             var point = Project(warning.Longitude, warning.Latitude);
             _markerPoints[warning] = point;
             var sourcePen = new Pen(SourceBrush(warning.Source), 2.4);
@@ -283,12 +346,29 @@ public sealed class SeismicMapControl : FrameworkElement
 
         var labelBearing = label == "P" ? 315 : 45;
         var labelPosition = DestinationPoint(warning.Latitude, warning.Longitude, radiusKm, labelBearing);
-        if (!_bounds.Contains(labelPosition.Longitude, labelPosition.Latitude)) return;
+        if (!_showWaveLabels || !CoordinateIsVisible(labelPosition.Longitude, labelPosition.Latitude)) return;
         var labelPoint = Project(labelPosition.Longitude, labelPosition.Latitude);
         var text = MakeText($"{label} {radiusKm:0} km", new Typeface("Segoe UI Semibold"), 10, labelBrush);
         context.DrawRoundedRectangle(FrozenBrush("#D9091218"), null,
             new Rect(labelPoint.X - text.Width / 2 - 5, labelPoint.Y - 17, text.Width + 10, 16), 3, 3);
         context.DrawText(text, new Point(labelPoint.X - text.Width / 2, labelPoint.Y - 16));
+    }
+
+    private void DrawUserLocation(DrawingContext context)
+    {
+        if (_userLocation is not { } location ||
+            !CoordinateIsVisible(location.Longitude, location.Latitude)) return;
+        var point = Project(location.Longitude, location.Latitude);
+        var halo = new SolidColorBrush(Color.FromArgb(52, 68, 210, 196));
+        context.DrawEllipse(halo, null, point, 13, 13);
+        context.DrawEllipse(OceanBrush, new Pen(FrozenBrush("#44D2C4"), 2.2), point, 6, 6);
+        context.DrawEllipse(FrozenBrush("#44D2C4"), null, point, 2.3, 2.3);
+        var text = MakeText(location.Name, new Typeface("Microsoft YaHei UI Semibold"), 10.5, SelectedBrush);
+        var x = Math.Clamp(point.X + 10, 6, Math.Max(6, ActualWidth - text.Width - 12));
+        var y = Math.Clamp(point.Y - 20, 6, Math.Max(6, ActualHeight - 22));
+        context.DrawRoundedRectangle(ResourceBrush("OverlayBrush", "#E6121C24"), null,
+            new Rect(x - 4, y - 2, text.Width + 8, 19), 3, 3);
+        context.DrawText(text, new Point(x, y));
     }
 
     private static GeoPoint DestinationPoint(double latitude, double longitude, double distanceKm, double bearingDegrees)
@@ -360,8 +440,11 @@ public sealed class SeismicMapControl : FrameworkElement
         if (_dragStart is null || e.LeftButton != MouseButtonState.Pressed) return;
         var position = e.GetPosition(this);
         var delta = position - _dragStart.Value;
-        var lonDelta = -delta.X / ActualWidth * _dragBounds.LongitudeSpan;
-        var latDelta = delta.Y / ActualHeight * _dragBounds.LatitudeSpan;
+        var dragTransform = MapTransform.Create(_dragBounds, new Size(ActualWidth, ActualHeight));
+        var startCoordinate = dragTransform.Unproject(_dragStart.Value);
+        var currentCoordinate = dragTransform.Unproject(position);
+        var lonDelta = startCoordinate.Longitude - currentCoordinate.Longitude;
+        var latDelta = startCoordinate.Latitude - currentCoordinate.Latitude;
         _bounds = _dragBounds.Offset(lonDelta, latDelta);
         InvalidateVisual();
     }
@@ -399,23 +482,43 @@ public sealed class SeismicMapControl : FrameworkElement
 
     private Point Project(double longitude, double latitude)
     {
-        var x = (longitude - _bounds.MinLongitude) / _bounds.LongitudeSpan * ActualWidth;
-        var y = (_bounds.MaxLatitude - latitude) / _bounds.LatitudeSpan * ActualHeight;
-        return new Point(x, y);
+        EnsureMapTransform();
+        return _mapTransform.Project(longitude, latitude);
     }
 
-    private GeoPoint Unproject(Point point) => new(
-        _bounds.MinLongitude + point.X / ActualWidth * _bounds.LongitudeSpan,
-        _bounds.MaxLatitude - point.Y / ActualHeight * _bounds.LatitudeSpan);
+    private GeoPoint Unproject(Point point)
+    {
+        EnsureMapTransform();
+        return _mapTransform.Unproject(point);
+    }
+
+    private void EnsureMapTransform()
+    {
+        var size = new Size(ActualWidth, ActualHeight);
+        if (_transformBounds == _bounds && _transformSize == size && _mapTransform.Scale > 0) return;
+        _mapTransform = MapTransform.Create(_bounds, size);
+        _transformBounds = _bounds;
+        _transformSize = size;
+    }
+
+    private MapBounds GetVisibleBounds()
+    {
+        EnsureMapTransform();
+        return _mapTransform.VisibleBounds;
+    }
+
+    private bool CoordinateIsVisible(double longitude, double latitude) =>
+        GetVisibleBounds().Contains(longitude, latitude);
 
     private bool PolygonMayBeVisible(IReadOnlyCollection<GeoPoint> polygon)
     {
+        var visibleBounds = GetVisibleBounds();
         var minLon = polygon.Min(point => point.Longitude);
         var maxLon = polygon.Max(point => point.Longitude);
         var minLat = polygon.Min(point => point.Latitude);
         var maxLat = polygon.Max(point => point.Latitude);
-        return maxLon >= _bounds.MinLongitude && minLon <= _bounds.MaxLongitude &&
-               maxLat >= _bounds.MinLatitude && minLat <= _bounds.MaxLatitude;
+        return maxLon >= visibleBounds.MinLongitude && minLon <= visibleBounds.MaxLongitude &&
+               maxLat >= visibleBounds.MinLatitude && minLat <= visibleBounds.MaxLatitude;
     }
 
     private void LoadLandGeometry()
@@ -434,7 +537,7 @@ public sealed class SeismicMapControl : FrameworkElement
             foreach (var feature in document.RootElement.GetProperty("features").EnumerateArray())
             {
                 if (excludeChina && feature.TryGetProperty("properties", out var properties) &&
-                    properties.TryGetProperty("name", out var name) && name.GetString() == "China")
+                    properties.TryGetProperty("name", out var name) && name.GetString() is "China" or "Japan")
                     continue;
                 var geometry = feature.GetProperty("geometry");
                 if (geometry.ValueKind == JsonValueKind.Null) continue;
@@ -508,6 +611,9 @@ public sealed class SeismicMapControl : FrameworkElement
         return brush;
     }
 
+    private static Brush ResourceBrush(string key, string fallback) =>
+        Application.Current?.TryFindResource(key) as Brush ?? FrozenBrush(fallback);
+
     private static Pen FrozenPen(string color, double thickness)
     {
         var pen = new Pen(FrozenBrush(color), thickness);
@@ -516,6 +622,63 @@ public sealed class SeismicMapControl : FrameworkElement
     }
 
     private readonly record struct GeoPoint(double Longitude, double Latitude);
+
+    private readonly record struct MapTransform(double Left, double Top, double Scale, double Width, double Height)
+    {
+        public static MapTransform Create(MapBounds bounds, Size size)
+        {
+            var width = Math.Max(1, size.Width);
+            var height = Math.Max(1, size.Height);
+            var minX = LongitudeToWorldX(bounds.MinLongitude);
+            var maxX = LongitudeToWorldX(bounds.MaxLongitude);
+            var topY = LatitudeToWorldY(bounds.MaxLatitude);
+            var bottomY = LatitudeToWorldY(bounds.MinLatitude);
+            var requestedWidth = Math.Max(0.00001, maxX - minX);
+            var requestedHeight = Math.Max(0.00001, bottomY - topY);
+            var scale = Math.Min(width / requestedWidth, height / requestedHeight);
+            var visibleWidth = width / scale;
+            var visibleHeight = height / scale;
+            var centerX = (minX + maxX) / 2;
+            var centerY = (topY + bottomY) / 2;
+            return new MapTransform(centerX - visibleWidth / 2, centerY - visibleHeight / 2, scale, width, height);
+        }
+
+        public Point Project(double longitude, double latitude) => new(
+            (LongitudeToWorldX(longitude) - Left) * Scale,
+            (LatitudeToWorldY(latitude) - Top) * Scale);
+
+        public GeoPoint Unproject(Point point) => new(
+            WorldXToLongitude(Left + point.X / Scale),
+            WorldYToLatitude(Top + point.Y / Scale));
+
+        public MapBounds VisibleBounds
+        {
+            get
+            {
+                var minLongitude = Math.Max(-180, WorldXToLongitude(Left));
+                var maxLongitude = Math.Min(180, WorldXToLongitude(Left + Width / Scale));
+                var maxLatitude = Math.Min(85, WorldYToLatitude(Top));
+                var minLatitude = Math.Max(-85, WorldYToLatitude(Top + Height / Scale));
+                return new MapBounds(minLongitude, maxLongitude, minLatitude, maxLatitude);
+            }
+        }
+
+        private static double LongitudeToWorldX(double longitude) => (longitude + 180) / 360;
+        private static double WorldXToLongitude(double x) => x * 360 - 180;
+
+        private static double LatitudeToWorldY(double latitude)
+        {
+            var clamped = Math.Clamp(latitude, -85.05112878, 85.05112878);
+            var radians = clamped * Math.PI / 180;
+            return (1 - Math.Log(Math.Tan(radians) + 1 / Math.Cos(radians)) / Math.PI) / 2;
+        }
+
+        private static double WorldYToLatitude(double y)
+        {
+            var radians = Math.Atan(Math.Sinh(Math.PI * (1 - 2 * y)));
+            return radians * 180 / Math.PI;
+        }
+    }
 }
 
 public enum MapRegion

@@ -29,6 +29,17 @@ public sealed class TravelTimeCalculator
             InterpolateDistance(rows, elapsedSeconds, pWave: false));
     }
 
+    public WaveArrivalTimes CalculateArrivalTimes(double depthKm, double distanceKm)
+    {
+        if (_rowsByDepth.Count == 0 || depthKm > 700 || distanceKm < 0)
+            return new WaveArrivalTimes(0, 0);
+        var depth = _rowsByDepth.Keys.MinBy(value => Math.Abs(value - depthKm));
+        var rows = _rowsByDepth[depth];
+        return new WaveArrivalTimes(
+            InterpolateTime(rows, distanceKm, pWave: true),
+            InterpolateTime(rows, distanceKm, pWave: false));
+    }
+
     private void LoadTable(string resourcePath)
     {
         var resource = Application.GetResourceStream(new Uri(resourcePath, UriKind.Relative));
@@ -75,6 +86,25 @@ public sealed class TravelTimeCalculator
             return time <= 0 ? 0 : lower.Value.DistanceKm / time * elapsedSeconds;
         }
         return 0;
+    }
+
+    private static double InterpolateTime(IReadOnlyList<TravelRow> rows, double distanceKm, bool pWave)
+    {
+        if (rows.Count == 0) return 0;
+        var upperIndex = 0;
+        while (upperIndex < rows.Count && rows[upperIndex].DistanceKm < distanceKm) upperIndex++;
+        if (upperIndex == 0) return rows[0].Time(pWave);
+        if (upperIndex < rows.Count)
+        {
+            var lower = rows[upperIndex - 1];
+            var upper = rows[upperIndex];
+            if (Math.Abs(upper.DistanceKm - lower.DistanceKm) < 0.0001) return lower.Time(pWave);
+            var fraction = (distanceKm - lower.DistanceKm) / (upper.DistanceKm - lower.DistanceKm);
+            return lower.Time(pWave) + fraction * (upper.Time(pWave) - lower.Time(pWave));
+        }
+
+        var last = rows[^1];
+        return last.DistanceKm <= 0 ? 0 : last.Time(pWave) / last.DistanceKm * distanceKm;
     }
 
     private static TravelRow? FindLastAtOrBefore(IReadOnlyList<TravelRow> rows, double target, bool pWave)
@@ -126,6 +156,7 @@ public sealed class TravelTimeCalculator
 }
 
 public readonly record struct WaveRadii(double PWaveKm, double SWaveKm);
+public readonly record struct WaveArrivalTimes(double PWaveSeconds, double SWaveSeconds);
 
 public static class EarlyWarningPolicy
 {
