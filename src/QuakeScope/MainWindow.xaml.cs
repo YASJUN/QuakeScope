@@ -47,10 +47,12 @@ public partial class MainWindow : Window
         _warningTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _warningTimer.Tick += (_, _) =>
         {
+            LocalClockText.Text = DateTimeOffset.Now.ToString("HH:mm:ss zzz");
             _warningTimerTicks++;
             UpdateActiveWarnings(_warningTimerTicks % 5 == 0);
         };
         ApplySettings(initial: true);
+        LocalClockText.Text = DateTimeOffset.Now.ToString("HH:mm:ss zzz");
 
         Loaded += MainWindow_Loaded;
         Closed += MainWindow_Closed;
@@ -77,6 +79,7 @@ public partial class MainWindow : Window
         {
             AddDemoWarnings();
             ApplyFilters();
+            StatusText.Text = "演示模式 · 模拟预警不代表实际地震";
         }
 
         if (!string.IsNullOrWhiteSpace(App.CaptureSettingsPath))
@@ -175,7 +178,7 @@ public partial class MainWindow : Window
 
     private bool UpsertWarning(Earthquake warning)
     {
-        if (string.IsNullOrWhiteSpace(warning.EventId) ||
+        if (warning.IsTraining || string.IsNullOrWhiteSpace(warning.EventId) ||
             !warning.IsCancelled && (!WolfxJsonParser.HasUsableEpicenter(warning) ||
                                      warning.OriginTime == DateTimeOffset.MinValue))
             return false;
@@ -265,13 +268,17 @@ public partial class MainWindow : Window
         _warningDisplayIndex %= _activeWarnings.Count;
         _displayedWarning = _activeWarnings[_warningDisplayIndex];
         var elapsed = Math.Max(0, (DateTimeOffset.Now - _displayedWarning.OriginTime).TotalSeconds);
-        var radii = _travelTimes.Calculate(_displayedWarning.DepthKm, elapsed);
-
         EewBanner.DataContext = _displayedWarning;
-        EewStateText.Text = $"实时预警 {_warningDisplayIndex + 1}/{_activeWarnings.Count}";
+        var prefix = _displayedWarning.EventId.StartsWith("DEMO-", StringComparison.Ordinal) ? "演示" : "EEW";
+        EewStateText.Text = $"{prefix} {_warningDisplayIndex + 1}/{_activeWarnings.Count}";
+        NextWarningButton.IsEnabled = _activeWarnings.Count > 1;
         var locationStatus = BuildUserLocationStatus(_displayedWarning, elapsed);
-        EewMetaText.Text =
-            $"{_displayedWarning.Source} · +{elapsed:0}s · P波 {radii.PWaveKm:0} km · S波 {radii.SWaveKm:0} km · {_displayedWarning.DepthText}{locationStatus}";
+        if (_displayedWarning.HasReliableWaveSource)
+        {
+            var radii = _travelTimes.Calculate(_displayedWarning.DepthKm, elapsed);
+            EewMetaText.Text = $"+{elapsed:0}s · P 波 {radii.PWaveKm:0} km · S 波 {radii.SWaveKm:0} km{locationStatus}";
+        }
+        else EewMetaText.Text = locationStatus.TrimStart(' ', '·');
         EewBanner.Visibility = Visibility.Visible;
     }
 
@@ -283,7 +290,7 @@ public partial class MainWindow : Window
             var accepted = UpsertWarning(warning);
             if (!accepted) return;
             UpdateActiveWarnings(false);
-            if (isNew && !warning.IsCancelled && _settings.AutoFocusEarlyWarning)
+            if (isNew && warning.HasReliableWaveSource && _settings.AutoFocusEarlyWarning)
                 SeismicMap.SelectEarthquake(warning, true);
             StatusText.Text = warning.IsCancelled
                 ? $"{warning.Source} 已取消事件 {warning.EventId}"
@@ -360,6 +367,8 @@ public partial class MainWindow : Window
         if (_displayedWarning is not null) SeismicMap.SelectEarthquake(_displayedWarning, true);
     }
 
+    private void NextWarning_Click(object sender, RoutedEventArgs e) => UpdateActiveWarnings(true);
+
     private void LocateUser_Click(object sender, RoutedEventArgs e)
     {
         if (_settings.ShowUserLocation) SeismicMap.CenterOnLocation(CurrentUserLocation());
@@ -394,6 +403,7 @@ public partial class MainWindow : Window
 
     private string BuildUserLocationStatus(Earthquake warning, double elapsedSeconds)
     {
+        if (!warning.HasReliableWaveSource) return " · 震源未确定，暂不估算波圈和到达时间";
         if (!_settings.ShowUserLocation) return string.Empty;
         var distance = HaversineKm(
             warning.Latitude, warning.Longitude, _settings.Latitude, _settings.Longitude);

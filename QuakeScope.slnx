@@ -2,4 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/QuakeScope/QuakeScope.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/QuakeScope.Checks/QuakeScope.Checks.csproj" />
+  </Folder>
 </Solution>

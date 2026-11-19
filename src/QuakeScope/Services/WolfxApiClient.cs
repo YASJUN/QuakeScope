@@ -15,7 +15,7 @@ public sealed class WolfxApiClient : IDisposable
 
     public WolfxApiClient()
     {
-        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("QuakeScope/0.1 (+desktop earthquake viewer)");
+        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("QuakeScope/0.4 (+desktop earthquake viewer)");
         _httpClient.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
 

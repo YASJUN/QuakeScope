@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using QuakeScope.Models;
 using QuakeScope.Services;
@@ -54,10 +55,15 @@ public sealed class SeismicMapControl : FrameworkElement
     private MapBounds _bounds = MapBounds.EastAsia;
     private MapRegion _region = MapRegion.EastAsia;
     private Point? _dragStart;
-    private MapBounds _dragBounds;
+    private MapTransform _dragTransform;
+    private Earthquake? _pendingClick;
+    private bool _isPanning;
     private DrawingGroup? _baseMapDrawing;
+    private BitmapSource? _baseMapBitmap;
+    private const double BaseMapPadding = 192;
     private MapBounds _baseMapBounds;
     private Size _baseMapSize;
+    private double _baseMapDpi;
     private MapTransform _mapTransform;
     private MapBounds _transformBounds;
     private Size _transformSize;
@@ -100,7 +106,9 @@ public sealed class SeismicMapControl : FrameworkElement
 
     public void SetEarlyWarnings(IEnumerable<Earthquake> warnings)
     {
-        _earlyWarnings = warnings.Where(item => item.Kind == EarthquakeKind.EarlyWarning).ToList();
+        var next = warnings.Where(item => item.Kind == EarthquakeKind.EarlyWarning).ToList();
+        if (_earlyWarnings.SequenceEqual(next)) return;
+        _earlyWarnings = next;
         InvalidateVisual();
     }
 
@@ -118,6 +126,7 @@ public sealed class SeismicMapControl : FrameworkElement
 
     public void CenterOnLocation(UserLocation location)
     {
+        EndPan();
         _bounds = MapBounds.Centered(location.Longitude, location.Latitude, 24, 16);
         InvalidateVisual();
     }
@@ -138,14 +147,17 @@ public sealed class SeismicMapControl : FrameworkElement
         JapanSeismicAreaPen = new Pen(ResourceBrush("MapCoastBrush", "#405A66"), 0.45);
         _presetBaseMapCache.Clear();
         _baseMapDrawing = null;
+        _baseMapBitmap = null;
         InvalidateVisual();
     }
 
     public void SelectEarthquake(Earthquake? earthquake, bool center = false)
     {
         _selectedEarthquake = earthquake;
-        if (center && earthquake is not null && !CoordinateIsVisible(earthquake.Longitude, earthquake.Latitude))
+        if (center && earthquake is not null && WolfxJsonParser.HasUsableEpicenter(earthquake) &&
+            !CoordinateIsVisible(earthquake.Longitude, earthquake.Latitude))
         {
+            EndPan();
             var lonSpan = Math.Min(_bounds.LongitudeSpan, 55);
             var latSpan = Math.Min(_bounds.LatitudeSpan, 35);
             _bounds = MapBounds.Centered(earthquake.Longitude, earthquake.Latitude, lonSpan, latSpan);
@@ -155,6 +167,7 @@ public sealed class SeismicMapControl : FrameworkElement
 
     public void SetRegion(MapRegion region)
     {
+        EndPan();
         _region = region;
         _bounds = region switch
         {
@@ -168,6 +181,12 @@ public sealed class SeismicMapControl : FrameworkElement
 
     public void Zoom(double factor) => ZoomAt(factor, new Point(ActualWidth / 2, ActualHeight / 2));
 
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        EndPan();
+        base.OnRenderSizeChanged(sizeInfo);
+    }
+
     protected override void OnRender(DrawingContext context)
     {
         base.OnRender(context);
@@ -175,7 +194,7 @@ public sealed class SeismicMapControl : FrameworkElement
         if (ActualWidth <= 1 || ActualHeight <= 1) return;
 
         EnsureBaseMapDrawing();
-        if (_baseMapDrawing is not null) DrawBaseMap(context, _baseMapDrawing);
+        if (_baseMapDrawing is not null) DrawBaseMap(context);
         DrawEarthquakes(context);
         DrawEarlyWarnings(context);
         DrawUserLocation(context);
@@ -184,8 +203,11 @@ public sealed class SeismicMapControl : FrameworkElement
     private void EnsureBaseMapDrawing()
     {
         var size = new Size(ActualWidth, ActualHeight);
-        if (_baseMapDrawing is not null && _baseMapBounds == _bounds && _baseMapSize == size) return;
-        if (_dragStart is not null && _baseMapDrawing is not null && _baseMapSize == size) return;
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (_baseMapDpi != dpi) _baseMapBitmap = null;
+        _baseMapDpi = dpi;
+        if (_baseMapDrawing is not null && _baseMapSize == size &&
+            (_baseMapBounds == _bounds || BaseMapCoversViewport())) return;
 
         if (_presetBaseMapCache.Keys.Any(key => key.Size != size))
             _presetBaseMapCache.Clear();
@@ -197,6 +219,7 @@ public sealed class SeismicMapControl : FrameworkElement
             _baseMapDrawing = cached;
             _baseMapBounds = _bounds;
             _baseMapSize = size;
+            _baseMapBitmap = null;
             return;
         }
 
@@ -213,30 +236,64 @@ public sealed class SeismicMapControl : FrameworkElement
         _baseMapDrawing = drawing;
         _baseMapBounds = _bounds;
         _baseMapSize = size;
+        _baseMapBitmap = null;
         if (isPreset) _presetBaseMapCache[cacheKey] = drawing;
     }
 
-    private void DrawBaseMap(DrawingContext context, DrawingGroup drawing)
+    private bool BaseMapCoversViewport()
     {
-        if (_dragStart is null || _baseMapBounds == _bounds || _baseMapSize != new Size(ActualWidth, ActualHeight))
+        var matrix = BaseMapMatrix();
+        if (Math.Abs(matrix.M11 - 1) > 0.000001) return false;
+        var coverage = new MatrixTransform(matrix).TransformBounds(new Rect(-BaseMapPadding, -BaseMapPadding,
+            ActualWidth + 2 * BaseMapPadding, ActualHeight + 2 * BaseMapPadding));
+        return coverage.Contains(new Rect(RenderSize));
+    }
+
+    private void DrawBaseMap(DrawingContext context)
+    {
+        if (_baseMapBitmap is null)
         {
-            context.DrawDrawing(drawing);
-            return;
+            // Rasterize once at display DPI. Panning reuses pixels instead of retessellating GeoJSON.
+            // https://learn.microsoft.com/dotnet/desktop/wpf/advanced/optimizing-performance-2d-graphics-and-imaging
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var width = ActualWidth + 2 * BaseMapPadding;
+            var height = ActualHeight + 2 * BaseMapPadding;
+            var scale = Math.Min(Math.Max(dpi.DpiScaleX, dpi.DpiScaleY), 8192 / Math.Max(width, height));
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                dc.PushTransform(new TranslateTransform(BaseMapPadding, BaseMapPadding));
+                dc.DrawRectangle(OceanBrush, null, new Rect(-BaseMapPadding, -BaseMapPadding, width, height));
+                dc.DrawDrawing(_baseMapDrawing);
+                dc.Pop();
+            }
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(width * scale),
+                (int)Math.Ceiling(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            bitmap.Freeze();
+            _baseMapBitmap = bitmap;
         }
 
+        context.PushTransform(new MatrixTransform(BaseMapMatrix()));
+        context.DrawImage(_baseMapBitmap, new Rect(-BaseMapPadding, -BaseMapPadding,
+            _baseMapSize.Width + 2 * BaseMapPadding, _baseMapSize.Height + 2 * BaseMapPadding));
+        context.Pop();
+    }
+
+    private Matrix BaseMapMatrix()
+    {
         var oldTransform = MapTransform.Create(_baseMapBounds, _baseMapSize);
-        var currentTransform = MapTransform.Create(_bounds, _baseMapSize);
+        EnsureMapTransform();
+        var currentTransform = _mapTransform;
         var scale = currentTransform.Scale / oldTransform.Scale;
         var offsetX = (oldTransform.Left - currentTransform.Left) * currentTransform.Scale;
         var offsetY = (oldTransform.Top - currentTransform.Top) * currentTransform.Scale;
-        context.PushTransform(new MatrixTransform(scale, 0, 0, scale, offsetX, offsetY));
-        context.DrawDrawing(drawing);
-        context.Pop();
+        return new Matrix(scale, 0, 0, scale, offsetX, offsetY);
     }
 
     private void DrawCoordinateGrid(DrawingContext context)
     {
-        var visibleBounds = GetVisibleBounds();
+        var visibleBounds = GetDrawingBounds();
         var longitudeStep = visibleBounds.LongitudeSpan > 200 ? 30 : visibleBounds.LongitudeSpan > 80 ? 10 : 5;
         var latitudeStep = visibleBounds.LatitudeSpan > 100 ? 20 : visibleBounds.LatitudeSpan > 45 ? 10 : 5;
         var typeface = new Typeface("Segoe UI");
@@ -245,7 +302,7 @@ public sealed class SeismicMapControl : FrameworkElement
              lon <= visibleBounds.MaxLongitude; lon += longitudeStep)
         {
             var x = Project(lon, visibleBounds.MinLatitude).X;
-            context.DrawLine(GridPen, new Point(x, 0), new Point(x, ActualHeight));
+            context.DrawLine(GridPen, new Point(x, -BaseMapPadding), new Point(x, ActualHeight + BaseMapPadding));
             var text = MakeText($"{Math.Abs(lon):0}°{(lon >= 0 ? "E" : "W")}", typeface, 10, GridTextBrush);
             context.DrawText(text, new Point(x + 4, ActualHeight - 18));
         }
@@ -254,7 +311,7 @@ public sealed class SeismicMapControl : FrameworkElement
              lat <= visibleBounds.MaxLatitude; lat += latitudeStep)
         {
             var y = Project(visibleBounds.MinLongitude, lat).Y;
-            context.DrawLine(GridPen, new Point(0, y), new Point(ActualWidth, y));
+            context.DrawLine(GridPen, new Point(-BaseMapPadding, y), new Point(ActualWidth + BaseMapPadding, y));
             var text = MakeText($"{Math.Abs(lat):0}°{(lat >= 0 ? "N" : "S")}", typeface, 10, GridTextBrush);
             context.DrawText(text, new Point(7, y + 3));
         }
@@ -307,7 +364,7 @@ public sealed class SeismicMapControl : FrameworkElement
         var typeface = new Typeface("Microsoft YaHei UI");
         foreach (var label in labels)
         {
-            if (!CoordinateIsVisible(label.Longitude, label.Latitude)) continue;
+            if (!GetDrawingBounds().Contains(label.Longitude, label.Latitude)) continue;
             var point = Project(label.Longitude, label.Latitude);
             context.DrawEllipse(LabelBrush, null, point, 1.8, 1.8);
             var text = MakeText(label.Name, typeface, 10.5, LabelBrush);
@@ -320,7 +377,8 @@ public sealed class SeismicMapControl : FrameworkElement
         _markerPoints.Clear();
         foreach (var earthquake in _earthquakes)
         {
-            if (!CoordinateIsVisible(earthquake.Longitude, earthquake.Latitude)) continue;
+            if (!WolfxJsonParser.HasUsableEpicenter(earthquake) ||
+                !CoordinateIsVisible(earthquake.Longitude, earthquake.Latitude)) continue;
             var point = Project(earthquake.Longitude, earthquake.Latitude);
             _markerPoints[earthquake] = point;
             var radius = Math.Clamp(3.5 + earthquake.Magnitude * 1.3, 6, 15);
@@ -339,6 +397,7 @@ public sealed class SeismicMapControl : FrameworkElement
         var now = DateTimeOffset.Now;
         foreach (var warning in _earlyWarnings.OrderBy(item => item.OriginTime))
         {
+            if (!warning.HasReliableWaveSource) continue;
             var elapsedSeconds = Math.Max(0, (now - warning.OriginTime).TotalSeconds);
             var radii = _travelTimes.Calculate(warning.DepthKm, elapsedSeconds);
             DrawWaveCircle(context, warning, radii.PWaveKm, PWavePen, PWaveTextBrush, "P");
@@ -456,16 +515,8 @@ public sealed class SeismicMapControl : FrameworkElement
             .OrderBy(item => item.Distance)
             .FirstOrDefault();
 
-        if (hit.Key is not null)
-        {
-            _selectedEarthquake = hit.Key;
-            SelectedEarthquakeChanged?.Invoke(this, hit.Key);
-            InvalidateVisual();
-            return;
-        }
-
-        _dragStart = position;
-        _dragBounds = _bounds;
+        _pendingClick = hit.Key;
+        BeginPan(position);
         Cursor = Cursors.SizeAll;
         CaptureMouse();
     }
@@ -473,24 +524,66 @@ public sealed class SeismicMapControl : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_dragStart is null || e.LeftButton != MouseButtonState.Pressed) return;
-        var position = e.GetPosition(this);
-        var delta = position - _dragStart.Value;
-        var dragTransform = MapTransform.Create(_dragBounds, new Size(ActualWidth, ActualHeight));
-        var startCoordinate = dragTransform.Unproject(_dragStart.Value);
-        var currentCoordinate = dragTransform.Unproject(position);
-        var lonDelta = startCoordinate.Longitude - currentCoordinate.Longitude;
-        var latDelta = startCoordinate.Latitude - currentCoordinate.Latitude;
-        _bounds = _dragBounds.Offset(lonDelta, latDelta);
-        InvalidateVisual();
+        if (_dragStart is null) return;
+        if (e.LeftButton != MouseButtonState.Pressed) { EndPan(); return; }
+        PanTo(e.GetPosition(this));
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        var selected = !_isPanning ? _pendingClick : null;
+        EndPan();
+        if (selected is not null)
+        {
+            _selectedEarthquake = selected;
+            SelectedEarthquakeChanged?.Invoke(this, selected);
+            InvalidateVisual();
+        }
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        EndPan();
+    }
+
+    private void BeginPan(Point position)
+    {
+        EnsureMapTransform();
+        _dragStart = position;
+        _dragTransform = _mapTransform;
+        _isPanning = false;
+    }
+
+    private void PanTo(Point position)
+    {
+        if (_dragStart is not { } start) return;
+        if (_dragTransform.Width != ActualWidth || _dragTransform.Height != ActualHeight)
+        {
+            EndPan();
+            return;
+        }
+        var delta = position - start;
+        if (!_isPanning && Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        _isPanning = true;
+        _mapTransform = _dragTransform.Pan(delta);
+        _bounds = _mapTransform.ViewportBounds;
+        _transformBounds = _bounds;
+        _transformSize = RenderSize;
+        InvalidateVisual();
+    }
+
+    private void EndPan()
+    {
+        if (_dragStart is null) return;
         _dragStart = null;
+        _pendingClick = null;
+        _isPanning = false;
         Cursor = Cursors.Cross;
-        ReleaseMouseCapture();
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        // The padded cache remains valid after release; rebuild only when its coverage is exhausted.
         InvalidateVisual();
     }
 
@@ -504,6 +597,7 @@ public sealed class SeismicMapControl : FrameworkElement
     private void ZoomAt(double factor, Point anchor)
     {
         if (ActualWidth <= 1 || ActualHeight <= 1) return;
+        EndPan();
         var coordinate = Unproject(anchor);
         var newLonSpan = Math.Clamp(_bounds.LongitudeSpan * factor, 4, 360);
         var newLatSpan = Math.Clamp(_bounds.LatitudeSpan * factor, 3, 155);
@@ -544,12 +638,20 @@ public sealed class SeismicMapControl : FrameworkElement
         return _mapTransform.VisibleBounds;
     }
 
+    private MapBounds GetDrawingBounds()
+    {
+        EnsureMapTransform();
+        var topLeft = _mapTransform.Unproject(new Point(-BaseMapPadding, -BaseMapPadding));
+        var bottomRight = _mapTransform.Unproject(new Point(ActualWidth + BaseMapPadding, ActualHeight + BaseMapPadding));
+        return new MapBounds(topLeft.Longitude, bottomRight.Longitude, bottomRight.Latitude, topLeft.Latitude);
+    }
+
     private bool CoordinateIsVisible(double longitude, double latitude) =>
         GetVisibleBounds().Contains(longitude, latitude);
 
     private bool PolygonMayBeVisible(IReadOnlyCollection<GeoPoint> polygon)
     {
-        var visibleBounds = GetVisibleBounds();
+        var visibleBounds = GetDrawingBounds();
         var minLon = polygon.Min(point => point.Longitude);
         var maxLon = polygon.Max(point => point.Longitude);
         var minLat = polygon.Min(point => point.Latitude);
@@ -697,6 +799,25 @@ public sealed class SeismicMapControl : FrameworkElement
         public GeoPoint Unproject(Point point) => new(
             WorldXToLongitude(Left + point.X / Scale),
             WorldYToLatitude(Top + point.Y / Scale));
+
+        public MapTransform Pan(Vector delta)
+        {
+            var worldWidth = Width / Scale;
+            var worldHeight = Height / Scale;
+            var left = worldWidth >= 1 ? (1 - worldWidth) / 2 : Math.Clamp(Left - delta.X / Scale, 0, 1 - worldWidth);
+            var top = worldHeight >= 1 ? (1 - worldHeight) / 2 : Math.Clamp(Top - delta.Y / Scale, 0, 1 - worldHeight);
+            return new MapTransform(left, top, Scale, Width, Height);
+        }
+
+        public MapBounds ViewportBounds
+        {
+            get
+            {
+                var topLeft = Unproject(new Point(0, 0));
+                var bottomRight = Unproject(new Point(Width, Height));
+                return new MapBounds(topLeft.Longitude, bottomRight.Longitude, bottomRight.Latitude, topLeft.Latitude);
+            }
+        }
 
         public MapBounds VisibleBounds
         {

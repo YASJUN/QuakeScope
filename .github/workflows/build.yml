@@ -16,6 +16,8 @@ jobs:
           dotnet-version: 10.0.x
       - name: Build
         run: dotnet build QuakeScope.slnx -c Release
+      - name: Check API parsing and map regressions
+        run: dotnet run --project tests/QuakeScope.Checks -c Release --no-build
       - name: Publish portable app
         run: >-
           dotnet publish src/QuakeScope/QuakeScope.csproj

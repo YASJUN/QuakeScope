@@ -15,6 +15,7 @@ internal static class WolfxJsonParser
     {
         using var document = JsonDocument.Parse(json);
         var result = new List<Earthquake>();
+        if (document.RootElement.ValueKind != JsonValueKind.Object) return result;
         foreach (var property in document.RootElement.EnumerateObject())
         {
             if (!property.Name.StartsWith("No", StringComparison.OrdinalIgnoreCase) ||
@@ -24,7 +25,9 @@ internal static class WolfxJsonParser
             }
 
             var item = property.Value;
-            result.Add(source == "JMA" ? ParseJmaHistory(item) : ParseCencHistory(item));
+            var earthquake = source == "JMA" ? ParseJmaHistory(item) : ParseCencHistory(item);
+            if (earthquake.OriginTime != DateTimeOffset.MinValue &&
+                !string.IsNullOrWhiteSpace(earthquake.Location)) result.Add(earthquake);
         }
 
         return result.OrderByDescending(item => item.OriginTime).ToList();
@@ -38,6 +41,9 @@ internal static class WolfxJsonParser
             var item = document.RootElement;
             if (item.ValueKind != JsonValueKind.Object) return null;
             var isJma = source.Contains("JMA", StringComparison.OrdinalIgnoreCase);
+            var expectedType = isJma ? "jma_eew" : source.Contains("四川", StringComparison.Ordinal) ? "sc_eew" : "cenc_eew";
+            var type = Text(item, "type");
+            if (!string.IsNullOrEmpty(type) && !string.Equals(type, expectedType, StringComparison.Ordinal)) return null;
             var warning = new Earthquake
             {
                 EventId = Text(item, "EventID", "ID"),
@@ -48,14 +54,19 @@ internal static class WolfxJsonParser
                 Location = Text(item, "Hypocenter", "HypoCenter", "location"),
                 Magnitude = Number(item, "Magnitude", "Magunitude"),
                 DepthKm = Number(item, "Depth"),
-                Latitude = Number(item, "Latitude"),
-                Longitude = Number(item, "Longitude"),
+                Latitude = Coordinate(item, "Latitude"),
+                Longitude = Coordinate(item, "Longitude"),
                 Intensity = Text(item, "MaxIntensity", "Intensity"),
                 Info = Text(item, "Title"),
                 ReportNumber = Integer(item, "Serial", "ReportNum"),
                 IsFinal = Boolean(item, "isFinal"),
                 IsCancelled = Boolean(item, "isCancel"),
-                IsWarning = isJma ? Boolean(item, "isWarn") : Number(item, "MaxIntensity") >= 5
+                IsWarning = isJma ? Boolean(item, "isWarn") : Number(item, "MaxIntensity") >= 5,
+                IsTraining = Boolean(item, "isTraining"),
+                IsAssumption = Boolean(item, "isAssumption"),
+                IsHypocenterUncertain = !double.TryParse(Text(item, "Depth"), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var depth) || !double.IsFinite(depth) || depth < 0 ||
+                    isJma && (depth == 0 || Text(item, "CodeType").Contains("最大予測震度のみ", StringComparison.Ordinal))
             };
 
             if (string.IsNullOrWhiteSpace(warning.EventId)) return null;
@@ -84,8 +95,8 @@ internal static class WolfxJsonParser
         Location = Text(item, "location"),
         Magnitude = Number(item, "magnitude"),
         DepthKm = NumberFromText(item, "depth"),
-        Latitude = Number(item, "latitude"),
-        Longitude = Number(item, "longitude"),
+        Latitude = Coordinate(item, "latitude"),
+        Longitude = Coordinate(item, "longitude"),
         Intensity = Text(item, "shindo"),
         Info = Text(item, "info", "Title")
     };
@@ -100,8 +111,8 @@ internal static class WolfxJsonParser
         Location = Text(item, "placeName", "location"),
         Magnitude = Number(item, "magnitude"),
         DepthKm = Number(item, "depth"),
-        Latitude = Number(item, "latitude"),
-        Longitude = Number(item, "longitude"),
+        Latitude = Coordinate(item, "latitude"),
+        Longitude = Coordinate(item, "longitude"),
         Intensity = Text(item, "intensity"),
         Info = Text(item, "type")
     };
@@ -111,7 +122,9 @@ internal static class WolfxJsonParser
         foreach (var name in names)
         {
             if (!item.TryGetProperty(name, out var value)) continue;
-            return value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.ToString();
+            if (value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) continue;
+            var text = value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.ToString();
+            if (!string.IsNullOrWhiteSpace(text)) return text;
         }
         return string.Empty;
     }
@@ -121,6 +134,10 @@ internal static class WolfxJsonParser
         var text = Text(item, names);
         return double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value) ? value : 0;
     }
+
+    private static double Coordinate(JsonElement item, string name) =>
+        double.TryParse(Text(item, name), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) &&
+        double.IsFinite(value) ? value : double.NaN;
 
     private static double NumberFromText(JsonElement item, params string[] names)
     {

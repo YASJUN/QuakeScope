@@ -17,11 +17,14 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         Settings = SettingsService.Load();
-        ThemeManager.Apply(Settings.Theme);
         for (var index = 0; index < e.Args.Length - 1; index++)
         {
             if (e.Args[index] == "--capture") CapturePath = e.Args[index + 1];
             if (e.Args[index] == "--capture-settings") CaptureSettingsPath = e.Args[index + 1];
+            if (e.Args[index] == "--theme" && Enum.TryParse<AppThemeMode>(e.Args[index + 1], true, out var theme))
+                Settings.Theme = theme;
+            if (e.Args[index] == "--view" && Enum.TryParse<StartupMapView>(e.Args[index + 1], true, out var view))
+                Settings.StartupView = view;
             if (e.Args[index] == "--size")
             {
                 var parts = e.Args[index + 1].Split('x', 'X');
@@ -32,6 +35,8 @@ public partial class App : Application
         }
         DemoEew = e.Args.Contains("--demo-eew", StringComparer.OrdinalIgnoreCase);
         CaptureMaximized = e.Args.Contains("--maximized", StringComparer.OrdinalIgnoreCase);
+        if (CapturePath is not null || CaptureSettingsPath is not null) Settings.ShowUserLocation = false;
+        ThemeManager.Apply(Settings.Theme);
         DispatcherUnhandledException += (_, args) =>
         {
             MessageBox.Show($"应用遇到未处理错误：\n{args.Exception.Message}", "QuakeScope",

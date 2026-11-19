@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>QuakeScope</AssemblyName>
     <RootNamespace>QuakeScope</RootNamespace>
-    <Version>0.3.1</Version>
+    <Version>0.4.0</Version>
     <Authors>QuakeScope contributors</Authors>
     <Description>Wolfx API powered earthquake situation viewer for Windows.</Description>
     <ApplicationIcon>Assets\app-icon.ico</ApplicationIcon>

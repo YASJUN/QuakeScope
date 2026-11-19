@@ -24,10 +24,21 @@ public sealed class Earthquake
     public bool IsFinal { get; set; }
     public bool IsCancelled { get; set; }
     public bool IsWarning { get; set; }
+    public bool IsTraining { get; set; }
+    public bool IsAssumption { get; set; }
+    public bool IsHypocenterUncertain { get; set; }
+
+    public bool HasReliableWaveSource => !IsTraining && !IsAssumption && !IsHypocenterUncertain &&
+        !IsCancelled && OriginTime != DateTimeOffset.MinValue && double.IsFinite(DepthKm) && DepthKm >= 0 &&
+        !(Source.StartsWith("JMA", StringComparison.OrdinalIgnoreCase) && DepthKm == 0) &&
+        double.IsFinite(Latitude) && double.IsFinite(Longitude) &&
+        Latitude is >= -90 and <= 90 && Longitude is >= -180 and <= 180 &&
+        (Math.Abs(Latitude) > 0.000001 || Math.Abs(Longitude) > 0.000001);
 
     public string MagnitudeText => $"M {Magnitude:0.0}";
     public string DepthText => DepthKm <= 0 ? "深度未知" : $"深度 {DepthKm:0} km";
-    public string CoordinateText => $"{FormatCoordinate(Latitude, true)}  {FormatCoordinate(Longitude, false)}";
+    public string CoordinateText => double.IsFinite(Latitude) && double.IsFinite(Longitude)
+        ? $"{FormatCoordinate(Latitude, true)}  {FormatCoordinate(Longitude, false)}" : "震源位置待定";
     public string LocalTimeText => OriginTime.LocalDateTime.ToString("MM-dd  HH:mm:ss");
     public string FullLocalTimeText => OriginTime.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss zzz");
     public string KindText => Kind == EarthquakeKind.EarlyWarning ? "地震预警" : "地震速报";
